@@ -3,75 +3,96 @@ import javax.swing.border.TitledBorder;
 import java.awt.*;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
- * Interactive GUI Visualizer for MedicalAppointmentSystem & AddAppointment.
+ * Interactive GUI Visualizer for MedicalAppointmentSystem.
  * Visualizes:
- *  1. Color-coded Doctor Timeline (09:00 AM - 01:00 PM)
- *  2. Live AVL Tree structure (nodes, edges, height, balance factor)
- *  3. Urgent PriorityQueue (Min-Heap) & Normal FIFO Waiting Queue
- *  4. Interactive Booking & Cancellation controls
+ *  1. HashMap lookup trace (selectedDoctor / Lookup Doctor)
+ *  2. AVL Tree find() path highlighting (AVL Find / Cancel)
+ *  3. AVL Tree hasOverlap() interval search path & conflict highlighting (Book)
+ *  4. Color-coded Doctor Timeline + Live AVL Tree + Urgent/Normal Waitlists
  */
 public class ScheduleVisualizer extends JFrame {
 
     private final JComboBox<String> doctorBox = new JComboBox<>();
-    private final JTextField patientField = new JTextField("Karan", 8);
+    private final JTextField docSearchField = new JTextField("D1", 4);
+    private final JTextField patientField = new JTextField("Karan", 7);
     private final JTextField timeField = new JTextField("10:00", 5);
     private final JTextField durationField = new JTextField("30", 3);
     private final JComboBox<String> priorityBox = new JComboBox<>(
             new String[]{"1 - Emergency", "2 - Urgent", "3 - Normal"});
+    private final JTextField searchTimeField = new JTextField("09:30", 5);
     private final JTextField cancelTimeField = new JTextField("09:00", 5);
+
+    private final JTextArea traceArea = new JTextArea(5, 80);
     private final JLabel statusLabel = new JLabel("Ready. Loaded dummy data.");
 
     private final TimelinePanel timelinePanel = new TimelinePanel();
     private final AVLTreePanel avlPanel = new AVLTreePanel();
-    private final JTextArea urgentArea = new JTextArea(6, 26);
-    private final JTextArea normalArea = new JTextArea(6, 26);
+    private final JTextArea urgentArea = new JTextArea(5, 26);
+    private final JTextArea normalArea = new JTextArea(5, 26);
 
     public ScheduleVisualizer() {
-        super("Hospital Appointment & AVL Tree Visualizer");
+        super("Hospital Appointment & DSA Visualizer");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setSize(1120, 720);
+        setSize(1180, 780);
         setLocationRelativeTo(null);
         setLayout(new BorderLayout(8, 8));
 
-        // Populate Doctor dropdown
         for (MedicalAppointmentSystem.Doctor d : MedicalAppointmentSystem.doctors.values()) {
             doctorBox.addItem(d.id + " - " + d.name);
         }
-        doctorBox.addActionListener(e -> refreshViews());
+        doctorBox.addActionListener(e -> onDoctorSelected());
 
-        // Top Controls Panel
-        JPanel topPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 6));
-        topPanel.setBorder(new TitledBorder("Controls"));
-        topPanel.add(new JLabel("Doctor:"));
-        topPanel.add(doctorBox);
-        topPanel.add(new JLabel("Patient:"));
-        topPanel.add(patientField);
-        topPanel.add(new JLabel("Time (HH:MM):"));
-        topPanel.add(timeField);
-        topPanel.add(new JLabel("Mins:"));
-        topPanel.add(durationField);
-        topPanel.add(new JLabel("Priority:"));
-        topPanel.add(priorityBox);
+        // Top Controls Panel (2 clean rows)
+        JPanel topPanel = new JPanel(new GridLayout(2, 1, 4, 4));
+        topPanel.setBorder(new TitledBorder("Controls (HashMap Lookup, AVL Interval Check, AVL Find, Cancel)"));
 
-        JButton bookBtn = new JButton("Book");
-        bookBtn.addActionListener(e -> onBook());
-        topPanel.add(bookBtn);
+        JPanel row1 = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 3));
+        row1.add(new JLabel("Doctor:"));
+        row1.add(doctorBox);
+        row1.add(new JLabel(" | Lookup ID:"));
+        row1.add(docSearchField);
+        JButton lookupDocBtn = new JButton("HashMap Lookup");
+        lookupDocBtn.addActionListener(e -> onLookupDoctor());
+        row1.add(lookupDocBtn);
 
-        topPanel.add(new JLabel(" | Cancel Time:"));
-        topPanel.add(cancelTimeField);
+        row1.add(new JLabel(" | Find Time (HH:MM):"));
+        row1.add(searchTimeField);
+        JButton findBtn = new JButton("AVL Find");
+        findBtn.addActionListener(e -> onFindAppointment());
+        row1.add(findBtn);
+
+        row1.add(new JLabel(" | Cancel Time:"));
+        row1.add(cancelTimeField);
         JButton cancelBtn = new JButton("Cancel");
         cancelBtn.addActionListener(e -> onCancel());
-        topPanel.add(cancelBtn);
+        row1.add(cancelBtn);
 
+        JPanel row2 = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 3));
+        row2.add(new JLabel("New Booking -> Patient:"));
+        row2.add(patientField);
+        row2.add(new JLabel("Time (HH:MM):"));
+        row2.add(timeField);
+        row2.add(new JLabel("Mins:"));
+        row2.add(durationField);
+        row2.add(new JLabel("Priority:"));
+        row2.add(priorityBox);
+        JButton bookBtn = new JButton("Book (Trace hasOverlap)");
+        bookBtn.addActionListener(e -> onBook());
+        row2.add(bookBtn);
+
+        topPanel.add(row1);
+        topPanel.add(row2);
         add(topPanel, BorderLayout.NORTH);
 
         // Center Split: Left = Timeline + Waitlists, Right = Live AVL Tree
         JPanel leftPanel = new JPanel(new BorderLayout(6, 6));
         timelinePanel.setBorder(new TitledBorder("Doctor Schedule Timeline"));
-        timelinePanel.setPreferredSize(new Dimension(520, 320));
+        timelinePanel.setPreferredSize(new Dimension(540, 320));
         leftPanel.add(timelinePanel, BorderLayout.CENTER);
 
         JPanel waitPanel = new JPanel(new GridLayout(1, 2, 6, 6));
@@ -88,18 +109,26 @@ public class ScheduleVisualizer extends JFrame {
         waitPanel.add(normalScroll);
         leftPanel.add(waitPanel, BorderLayout.SOUTH);
 
-        avlPanel.setBorder(new TitledBorder("AVL Tree Structure (Sorted by Start Time)"));
-        avlPanel.setPreferredSize(new Dimension(560, 520));
+        avlPanel.setBorder(new TitledBorder("AVL Tree Structure (Gold = Visited Path, Green = Found/Booked, Purple = Overlap)"));
+        avlPanel.setPreferredSize(new Dimension(600, 480));
 
         JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, leftPanel, avlPanel);
-        splitPane.setResizeWeight(0.48);
+        splitPane.setResizeWeight(0.46);
         add(splitPane, BorderLayout.CENTER);
 
-        // Bottom Status Bar
-        statusLabel.setBorder(BorderFactory.createEmptyBorder(4, 10, 6, 10));
-        add(statusLabel, BorderLayout.SOUTH);
+        // Bottom: DSA Step-by-Step Trace Log + Status Bar
+        JPanel bottomPanel = new JPanel(new BorderLayout(4, 4));
+        traceArea.setEditable(false);
+        traceArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        JScrollPane traceScroll = new JScrollPane(traceArea);
+        traceScroll.setBorder(new TitledBorder("DSA Operation Trace (HashMap / AVL find / AVL hasOverlap)"));
+        bottomPanel.add(traceScroll, BorderLayout.CENTER);
 
-        refreshViews();
+        statusLabel.setBorder(BorderFactory.createEmptyBorder(2, 8, 4, 8));
+        bottomPanel.add(statusLabel, BorderLayout.SOUTH);
+        add(bottomPanel, BorderLayout.SOUTH);
+
+        onDoctorSelected();
     }
 
     private MedicalAppointmentSystem.Doctor selectedDoctor() {
@@ -109,23 +138,271 @@ public class ScheduleVisualizer extends JFrame {
         return MedicalAppointmentSystem.doctors.get(docId);
     }
 
+    private void clearHighlights() {
+        avlPanel.clearHighlights();
+        timelinePanel.clearHighlights();
+    }
+
+    // 1. Visualize selectedDoctor() / HashMap lookup
+    private void onDoctorSelected() {
+        clearHighlights();
+        MedicalAppointmentSystem.Doctor d = selectedDoctor();
+        if (d != null) {
+            docSearchField.setText(d.id);
+            traceArea.setText(buildHashMapTrace(d.id, d));
+            statusLabel.setText("HashMap lookup: doctors.get(\"" + d.id + "\") -> " + d.name);
+        }
+        refreshViews();
+    }
+
+    private void onLookupDoctor() {
+        clearHighlights();
+        String id = docSearchField.getText().trim();
+        MedicalAppointmentSystem.Doctor found = MedicalAppointmentSystem.doctors.get(id);
+        traceArea.setText(buildHashMapTrace(id, found));
+
+        if (found != null) {
+            for (int i = 0; i < doctorBox.getItemCount(); i++) {
+                if (doctorBox.getItemAt(i).startsWith(id + " - ")) {
+                    doctorBox.setSelectedIndex(i);
+                    break;
+                }
+            }
+            statusLabel.setText("HashMap Hit: doctors.get(\"" + id + "\") found " + found.name + " in O(1).");
+        } else {
+            statusLabel.setText("HashMap Miss: doctors.get(\"" + id + "\") returned null.");
+        }
+        refreshViews();
+    }
+
+    private String buildHashMapTrace(String key, MedicalAppointmentSystem.Doctor result) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("[HashMap Lookup] doctors.get(\"").append(key).append("\")\n");
+        sb.append("  Key hashCode : ").append(key.hashCode()).append("\n");
+        sb.append("  Known keys   : ").append(MedicalAppointmentSystem.doctors.keySet()).append("\n");
+        sb.append("  Result (O(1)): ").append(result != null
+                ? result.name + " (Hours: " + MedicalAppointmentSystem.fmt12(result.workStart)
+                + " - " + MedicalAppointmentSystem.fmt12(result.workEnd) + ")"
+                : "null (Doctor ID not found)");
+        return sb.toString();
+    }
+
+    // 2. Visualize AVL find(root, start)
+    private void onFindAppointment() {
+        MedicalAppointmentSystem.Doctor d = selectedDoctor();
+        if (d == null) return;
+        clearHighlights();
+
+        int start = parseTimeMinutes(searchTimeField.getText().trim());
+        if (start == -1) {
+            statusLabel.setText("Enter valid HH:MM time to search.");
+            return;
+        }
+
+        List<MedicalAppointmentSystem.AVLSchedule.Node> visited = new ArrayList<>();
+        StringBuilder log = new StringBuilder();
+        log.append("[HashMap] doctors.get(\"").append(d.id).append("\") -> ").append(d.name).append("\n");
+        log.append("[AVL find] Searching for start = ").append(MedicalAppointmentSystem.fmt12(start)).append(":\n");
+
+        MedicalAppointmentSystem.AVLSchedule.Node cur = d.schedule.root;
+        MedicalAppointmentSystem.AVLSchedule.Node match = null;
+        while (cur != null) {
+            visited.add(cur);
+            if (start < cur.appt.start) {
+                log.append("  Visit ").append(MedicalAppointmentSystem.fmt(cur.appt.start))
+                   .append(" (").append(cur.appt.patient).append(") -> target < node, go LEFT\n");
+                cur = cur.left;
+            } else if (start > cur.appt.start) {
+                log.append("  Visit ").append(MedicalAppointmentSystem.fmt(cur.appt.start))
+                   .append(" (").append(cur.appt.patient).append(") -> target > node, go RIGHT\n");
+                cur = cur.right;
+            } else {
+                log.append("  Visit ").append(MedicalAppointmentSystem.fmt(cur.appt.start))
+                   .append(" -> FOUND: ").append(cur.appt).append("\n");
+                match = cur;
+                break;
+            }
+        }
+        if (match == null) {
+            log.append("  Reached null -> No appointment starts at ").append(MedicalAppointmentSystem.fmt12(start));
+            statusLabel.setText("AVL find: No appointment at " + searchTimeField.getText().trim()
+                    + " (checked " + visited.size() + " nodes).");
+        } else {
+            avlPanel.setTargetNode(match);
+            timelinePanel.setHighlightedAppt(match.appt, new Color(46, 125, 50));
+            statusLabel.setText("AVL find: Found " + match.appt + " in " + visited.size() + " step(s).");
+        }
+        avlPanel.setVisitedPath(visited);
+        traceArea.setText(log.toString());
+        refreshViews();
+    }
+
+    // 3. Visualize AVL hasOverlap(...) during bookWithPriority()
     private void onBook() {
         MedicalAppointmentSystem.Doctor d = selectedDoctor();
         if (d == null) return;
+        clearHighlights();
+
         try {
             String patient = patientField.getText().trim();
             String time = timeField.getText().trim();
             int duration = Integer.parseInt(durationField.getText().trim());
             int priority = priorityBox.getSelectedIndex() + 1;
+            int start = parseTimeMinutes(time);
+
+            if (patient.isEmpty() || duration <= 0 || start == -1) {
+                statusLabel.setText("Enter valid patient, HH:MM time, and positive duration.");
+                return;
+            }
+            int end = start + duration;
+            if (start < d.workStart || end > d.workEnd) {
+                traceArea.setText("[Working Hours Check] " + MedicalAppointmentSystem.fmt12(start)
+                        + " - " + MedicalAppointmentSystem.fmt12(end) + " is outside working hours.");
+                statusLabel.setText("Booking rejected: outside working hours.");
+                return;
+            }
+
+            // Trace hasOverlap step-by-step before executing booking
+            List<MedicalAppointmentSystem.AVLSchedule.Node> visited = new ArrayList<>();
+            StringBuilder log = new StringBuilder();
+            log.append("[HashMap] doctors.get(\"").append(d.id).append("\") -> ").append(d.name).append("\n");
+            log.append("[AVL hasOverlap] Checking [")
+               .append(MedicalAppointmentSystem.fmt(start)).append(", ")
+               .append(MedicalAppointmentSystem.fmt(end)).append("):\n");
+
+            MedicalAppointmentSystem.AVLSchedule.Node cur = d.schedule.root;
+            MedicalAppointmentSystem.AVLSchedule.Node conflictNode = null;
+            while (cur != null) {
+                visited.add(cur);
+                if (end <= cur.appt.start) {
+                    log.append("  Compare ").append(MedicalAppointmentSystem.fmt(cur.appt.start))
+                       .append("-").append(MedicalAppointmentSystem.fmt(cur.appt.end))
+                       .append(" -> end <= node.start, go LEFT\n");
+                    cur = cur.left;
+                } else if (start >= cur.appt.end) {
+                    log.append("  Compare ").append(MedicalAppointmentSystem.fmt(cur.appt.start))
+                       .append("-").append(MedicalAppointmentSystem.fmt(cur.appt.end))
+                       .append(" -> start >= node.end, go RIGHT\n");
+                    cur = cur.right;
+                } else {
+                    log.append("  Compare ").append(MedicalAppointmentSystem.fmt(cur.appt.start))
+                       .append("-").append(MedicalAppointmentSystem.fmt(cur.appt.end))
+                       .append(" (").append(cur.appt.patient).append(") -> OVERLAP DETECTED!\n");
+                    conflictNode = cur;
+                    break;
+                }
+            }
+            if (conflictNode == null) {
+                log.append("  Reached null -> No overlap! Inserting into AVL tree.");
+            }
 
             boolean ok = bookWithPriority(d.id, patient, time, duration, priority);
+
+            // Highlight either newly booked appointment or conflicting node
+            avlPanel.setVisitedPath(visited);
+            if (conflictNode != null) {
+                MedicalAppointmentSystem.Appointment nowAtSlot = d.schedule.find(d.schedule.root, start);
+                if (nowAtSlot != null && nowAtSlot.patient.equals(patient)) {
+                    log.append("  [Priority Preemption] ").append(patient)
+                       .append(" replaced lower-priority slot and displaced patient was rescheduled.");
+                    timelinePanel.setHighlightedAppt(nowAtSlot, new Color(46, 125, 50));
+                } else {
+                    avlPanel.setConflictNode(conflictNode);
+                    timelinePanel.setHighlightedAppt(conflictNode.appt, new Color(156, 39, 176));
+                }
+            } else {
+                MedicalAppointmentSystem.Appointment inserted = d.schedule.find(d.schedule.root, start);
+                if (inserted != null) {
+                    timelinePanel.setHighlightedAppt(inserted, new Color(46, 125, 50));
+                }
+            }
+
+            traceArea.setText(log.toString());
             statusLabel.setText(ok
-                    ? "Processed booking for " + patient + " at " + time + " (" + MedicalAppointmentSystem.priorityText(priority) + ")."
-                    : "Booking rejected. Check time/duration/working hours.");
+                    ? "Processed booking for " + patient + " at " + time
+                    + " (" + MedicalAppointmentSystem.priorityText(priority) + ")."
+                    : "Booking rejected.");
         } catch (NumberFormatException ex) {
             statusLabel.setText("Invalid duration number.");
         }
         refreshViews();
+    }
+
+    // Trace AVL find() + deletion/promotion during cancel
+    private void onCancel() {
+        MedicalAppointmentSystem.Doctor d = selectedDoctor();
+        if (d == null) return;
+        clearHighlights();
+
+        String time = cancelTimeField.getText().trim();
+        int start = parseTimeMinutes(time);
+        if (start == -1) {
+            statusLabel.setText("Enter valid HH:MM time to cancel.");
+            return;
+        }
+
+        List<MedicalAppointmentSystem.AVLSchedule.Node> visited = new ArrayList<>();
+        StringBuilder log = new StringBuilder();
+        log.append("[HashMap] doctors.get(\"").append(d.id).append("\") -> ").append(d.name).append("\n");
+        log.append("[AVL find before Cancel] Looking up ").append(time).append(":\n");
+
+        MedicalAppointmentSystem.AVLSchedule.Node cur = d.schedule.root;
+        boolean found = false;
+        while (cur != null) {
+            visited.add(cur);
+            if (start < cur.appt.start) {
+                log.append("  Visit ").append(MedicalAppointmentSystem.fmt(cur.appt.start)).append(" -> go LEFT\n");
+                cur = cur.left;
+            } else if (start > cur.appt.start) {
+                log.append("  Visit ").append(MedicalAppointmentSystem.fmt(cur.appt.start)).append(" -> go RIGHT\n");
+                cur = cur.right;
+            } else {
+                log.append("  Visit ").append(MedicalAppointmentSystem.fmt(cur.appt.start))
+                   .append(" -> FOUND ").append(cur.appt).append(" -> Deleting & checking waitlists.\n");
+                found = true;
+                break;
+            }
+        }
+
+        if (found) {
+            MedicalAppointmentSystem.cancel(d.id, time);
+            MedicalAppointmentSystem.Appointment promoted = d.schedule.find(d.schedule.root, start);
+            if (promoted != null) {
+                log.append("  [Waitlist Promoted] ").append(promoted);
+                timelinePanel.setHighlightedAppt(promoted, new Color(46, 125, 50));
+            }
+            statusLabel.setText("Cancelled " + time + " for " + d.name + " (waitlist checked).");
+        } else {
+            log.append("  Reached null -> Nothing to cancel.");
+            avlPanel.setVisitedPath(visited);
+            statusLabel.setText("No appointment starting at " + time + " for " + d.name + ".");
+        }
+        traceArea.setText(log.toString());
+        refreshViews();
+    }
+
+    private static int parseTimeMinutes(String time) {
+        try {
+            String[] parts = time.split(":");
+            if (parts.length != 2) return -1;
+            int h = Integer.parseInt(parts[0]);
+            int m = Integer.parseInt(parts[1]);
+            if (h < 0 || h > 23 || m < 0 || m > 59) return -1;
+            return MedicalAppointmentSystem.toMin(time);
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    private static String ensurePatientId(String patientName) {
+        for (MedicalAppointmentSystem.Patient p : MedicalAppointmentSystem.patients.values()) {
+            if (p.name.equalsIgnoreCase(patientName)) {
+                return p.id;
+            }
+        }
+        String newId = "P" + (MedicalAppointmentSystem.patients.size() + 1);
+        MedicalAppointmentSystem.registerPatient(newId, patientName);
+        return newId;
     }
 
     private static boolean bookWithPriority(String docId, String patient,
@@ -134,26 +411,18 @@ public class ScheduleVisualizer extends JFrame {
         if (d == null || patient == null || patient.isEmpty() || duration <= 0 || priority < 1 || priority > 3) {
             return false;
         }
-        int start;
-        try {
-            String[] parts = time.trim().split(":");
-            if (parts.length != 2) return false;
-            int h = Integer.parseInt(parts[0]);
-            int m = Integer.parseInt(parts[1]);
-            if (h < 0 || h > 23 || m < 0 || m > 59) return false;
-            start = MedicalAppointmentSystem.toMin(time.trim());
-        } catch (Exception e) {
-            return false;
-        }
+        int start = parseTimeMinutes(time.trim());
+        if (start == -1) return false;
 
         int end = start + duration;
         if (start < d.workStart || end > d.workEnd) {
             return false;
         }
 
+        String patientId = ensurePatientId(patient.trim());
+
         if (!d.schedule.hasOverlap(d.schedule.root, start, end)) {
-            MedicalAppointmentSystem.book(docId, patient, time.trim(), duration, priority);
-            return true;
+            return MedicalAppointmentSystem.book(docId, patientId, time.trim(), duration, priority);
         }
 
         if (priority <= 2) {
@@ -175,26 +444,30 @@ public class ScheduleVisualizer extends JFrame {
                     d.schedule.root = d.schedule.delete(d.schedule.root, a.start);
                 }
                 MedicalAppointmentSystem.Appointment urgentAppt =
-                        new MedicalAppointmentSystem.Appointment(patient, start, duration, priority);
+                        new MedicalAppointmentSystem.Appointment(patientId, patient.trim(), start, duration, priority);
                 d.schedule.root = d.schedule.insert(d.schedule.root, urgentAppt);
                 for (MedicalAppointmentSystem.Appointment displaced : overlapping) {
                     int dur = displaced.end - displaced.start;
                     int nextSlot = d.earliestFreeSlot(dur);
                     if (nextSlot != -1) {
                         d.schedule.root = d.schedule.insert(d.schedule.root,
-                                new MedicalAppointmentSystem.Appointment(displaced.patient, nextSlot, dur, displaced.priority));
+                                new MedicalAppointmentSystem.Appointment(
+                                        displaced.patientId, displaced.patient, nextSlot, dur, displaced.priority));
                     } else if (displaced.priority <= 2) {
-                        d.urgentPQ.offer(new MedicalAppointmentSystem.Request(displaced.patient, dur, displaced.priority));
+                        d.urgentPQ.offer(new MedicalAppointmentSystem.Request(
+                                displaced.patientId, displaced.patient, dur, displaced.priority,
+                                MedicalAppointmentSystem.arrivalCounter++));
                     } else {
-                        d.normalQueue.offer(new MedicalAppointmentSystem.Request(displaced.patient, dur, displaced.priority));
+                        d.normalQueue.offer(new MedicalAppointmentSystem.Request(
+                                displaced.patientId, displaced.patient, dur, displaced.priority,
+                                MedicalAppointmentSystem.arrivalCounter++));
                     }
                 }
                 return true;
             }
         }
 
-        MedicalAppointmentSystem.book(docId, patient, time.trim(), duration, priority);
-        return true;
+        return MedicalAppointmentSystem.book(docId, patientId, time.trim(), duration, priority);
     }
 
     private static void loadDummyData() {
@@ -213,23 +486,6 @@ public class ScheduleVisualizer extends JFrame {
         bookWithPriority("D2", "Rohan", "09:00", 30, 2);
 
         bookWithPriority("D3", "Neha", "11:00", 30, 3);
-    }
-
-    private void onCancel() {
-        MedicalAppointmentSystem.Doctor d = selectedDoctor();
-        if (d == null) return;
-        String time = cancelTimeField.getText().trim();
-        try {
-            int start = MedicalAppointmentSystem.toMin(time);
-            boolean existed = d.schedule.find(d.schedule.root, start) != null;
-            MedicalAppointmentSystem.cancel(d.id, time);
-            statusLabel.setText(existed
-                    ? "Cancelled " + time + " for " + d.name + " (waitlist checked)."
-                    : "No appointment starting at " + time + " for " + d.name + ".");
-        } catch (Exception ex) {
-            statusLabel.setText("Enter valid HH:MM time to cancel.");
-        }
-        refreshViews();
     }
 
     private void refreshViews() {
@@ -276,9 +532,21 @@ public class ScheduleVisualizer extends JFrame {
 
     static class TimelinePanel extends JPanel {
         private MedicalAppointmentSystem.Doctor doctor;
+        private MedicalAppointmentSystem.Appointment highlightedAppt;
+        private Color highlightColor;
 
         void setDoctor(MedicalAppointmentSystem.Doctor doctor) {
             this.doctor = doctor;
+        }
+
+        void setHighlightedAppt(MedicalAppointmentSystem.Appointment appt, Color color) {
+            this.highlightedAppt = appt;
+            this.highlightColor = color;
+        }
+
+        void clearHighlights() {
+            this.highlightedAppt = null;
+            this.highlightColor = null;
         }
 
         @Override
@@ -294,13 +562,11 @@ public class ScheduleVisualizer extends JFrame {
             int totalMins = doctor.workEnd - doctor.workStart;
             int height = Math.max(180, getHeight() - 70);
 
-            // Background slot area (free)
             g2.setColor(new Color(235, 247, 235));
             g2.fillRect(padLeft, top, barWidth, height);
             g2.setColor(new Color(170, 205, 170));
             g2.drawRect(padLeft, top, barWidth, height);
 
-            // Hour grid lines
             g2.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 11));
             for (int m = doctor.workStart; m <= doctor.workEnd; m += 30) {
                 int y = top + (int) ((m - doctor.workStart) * 1.0 / totalMins * height);
@@ -310,7 +576,6 @@ public class ScheduleVisualizer extends JFrame {
                 g2.drawString(MedicalAppointmentSystem.fmt12(m), 8, y + 4);
             }
 
-            // Booked appointments from AVL tree
             List<MedicalAppointmentSystem.Appointment> appts = new ArrayList<>();
             doctor.schedule.inOrder(doctor.schedule.root, appts);
             for (MedicalAppointmentSystem.Appointment a : appts) {
@@ -320,6 +585,14 @@ public class ScheduleVisualizer extends JFrame {
 
                 g2.setColor(colorForPriority(a.priority));
                 g2.fillRoundRect(padLeft + 4, y1 + 1, barWidth - 8, h - 2, 8, 8);
+
+                if (a == highlightedAppt && highlightColor != null) {
+                    g2.setColor(highlightColor);
+                    g2.setStroke(new BasicStroke(3.5f));
+                    g2.drawRoundRect(padLeft + 3, y1, barWidth - 6, h, 8, 8);
+                    g2.setStroke(new BasicStroke(1.0f));
+                }
+
                 g2.setColor(Color.WHITE);
                 g2.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 12));
                 String label = MedicalAppointmentSystem.fmt12(a.start) + " - "
@@ -328,7 +601,6 @@ public class ScheduleVisualizer extends JFrame {
                 g2.drawString(label, padLeft + 12, y1 + h / 2 + 4);
             }
 
-            // Legend
             g2.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 11));
             g2.setColor(colorForPriority(1)); g2.fillRect(padLeft, 20, 10, 10);
             g2.setColor(Color.BLACK);         g2.drawString("Emergency", padLeft + 14, 29);
@@ -345,9 +617,31 @@ public class ScheduleVisualizer extends JFrame {
 
     static class AVLTreePanel extends JPanel {
         private MedicalAppointmentSystem.Doctor doctor;
+        private final Set<MedicalAppointmentSystem.AVLSchedule.Node> visitedNodes = new HashSet<>();
+        private MedicalAppointmentSystem.AVLSchedule.Node targetNode;
+        private MedicalAppointmentSystem.AVLSchedule.Node conflictNode;
 
         void setDoctor(MedicalAppointmentSystem.Doctor doctor) {
             this.doctor = doctor;
+        }
+
+        void setVisitedPath(List<MedicalAppointmentSystem.AVLSchedule.Node> path) {
+            visitedNodes.clear();
+            if (path != null) visitedNodes.addAll(path);
+        }
+
+        void setTargetNode(MedicalAppointmentSystem.AVLSchedule.Node node) {
+            this.targetNode = node;
+        }
+
+        void setConflictNode(MedicalAppointmentSystem.AVLSchedule.Node node) {
+            this.conflictNode = node;
+        }
+
+        void clearHighlights() {
+            visitedNodes.clear();
+            targetNode = null;
+            conflictNode = null;
         }
 
         @Override
@@ -371,24 +665,43 @@ public class ScheduleVisualizer extends JFrame {
             if (node == null) return;
 
             int yStep = 90;
-            g2.setColor(Color.DARK_GRAY);
-            g2.setStroke(new BasicStroke(1.5f));
             if (node.left != null) {
+                boolean onPath = visitedNodes.contains(node) && visitedNodes.contains(node.left);
+                g2.setColor(onPath ? new Color(255, 193, 7) : Color.DARK_GRAY);
+                g2.setStroke(new BasicStroke(onPath ? 3.5f : 1.5f));
                 g2.drawLine(x, y, x - xOffset, y + yStep);
                 drawNode(g2, node.left, x - xOffset, y + yStep, Math.max(35, xOffset / 2));
             }
             if (node.right != null) {
+                boolean onPath = visitedNodes.contains(node) && visitedNodes.contains(node.right);
+                g2.setColor(onPath ? new Color(255, 193, 7) : Color.DARK_GRAY);
+                g2.setStroke(new BasicStroke(onPath ? 3.5f : 1.5f));
                 g2.drawLine(x, y, x + xOffset, y + yStep);
                 drawNode(g2, node.right, x + xOffset, y + yStep, Math.max(35, xOffset / 2));
             }
 
             int r = 30;
+            // Outer highlight halo for visited / found / conflict node
+            if (node == conflictNode) {
+                g2.setColor(new Color(156, 39, 176)); // Purple = Overlap conflict
+                g2.setStroke(new BasicStroke(5.0f));
+                g2.drawOval(x - r - 4, y - r - 4, 2 * (r + 4), 2 * (r + 4));
+            } else if (node == targetNode) {
+                g2.setColor(new Color(46, 125, 50)); // Green = Found
+                g2.setStroke(new BasicStroke(5.0f));
+                g2.drawOval(x - r - 4, y - r - 4, 2 * (r + 4), 2 * (r + 4));
+            } else if (visitedNodes.contains(node)) {
+                g2.setColor(new Color(255, 193, 7)); // Gold = Visited along search path
+                g2.setStroke(new BasicStroke(4.0f));
+                g2.drawOval(x - r - 3, y - r - 3, 2 * (r + 3), 2 * (r + 3));
+            }
+
+            g2.setStroke(new BasicStroke(1.5f));
             g2.setColor(colorForPriority(node.appt.priority));
             g2.fillOval(x - r, y - r, 2 * r, 2 * r);
             g2.setColor(Color.BLACK);
             g2.drawOval(x - r, y - r, 2 * r, 2 * r);
 
-            // Time + patient inside node
             g2.setColor(Color.WHITE);
             g2.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 11));
             String timeStr = MedicalAppointmentSystem.fmt(node.appt.start);
@@ -401,7 +714,6 @@ public class ScheduleVisualizer extends JFrame {
             fm = g2.getFontMetrics();
             g2.drawString(nameStr, x - fm.stringWidth(nameStr) / 2, y + 12);
 
-            // Height & Balance Factor label below node
             int bf = doctor.schedule.balanceFactor(node);
             String meta = "h=" + node.height + " bf=" + bf;
             g2.setColor(Color.DARK_GRAY);

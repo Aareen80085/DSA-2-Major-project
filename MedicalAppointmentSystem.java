@@ -1,86 +1,144 @@
 import java.util.*;
 
 /*
- * Simplified Hospital Appointment Scheduling System (Viva-Friendly)
- * DSA used:
- *  1. HashMap        -> O(1) doctor lookup
- *  2. AVL Tree       -> O(log n) time-ordered schedule + interval overlap check
- *  3. PriorityQueue  -> Urgent/Emergency waitlist (Min-Heap by priority)
- *  4. Queue          -> Normal FIFO waitlist
- *  5. Min-Heap       -> Find earliest available doctor slot
+ * Case Study 203: Medical Appointment Scheduling and Doctor Allocation
+ * Undergraduate DSA Implementation in Java (Single-Day Scheduling: 09:00 AM - 01:00 PM)
+ *
+ * Data Structures Used:
+ *  1. HashMap        -> Store and look up Doctor and Patient records in O(1) average time
+ *  2. AVL Tree       -> Manually implemented self-balancing BST sorted by start time
+ *  3. Interval Logic -> O(log n) overlap detection and linear gap scanning
+ *  4. Min-Heap       -> PriorityQueue to find the earliest free slot across all doctors
+ *  5. PriorityQueue  -> Urgent/Emergency waiting list (ordered by priority, then arrival order)
+ *  6. Queue (FIFO)   -> Normal waiting list (first-come, first-served)
  */
 public class MedicalAppointmentSystem {
 
-    // Helper: convert "09:30" <-> minutes (e.g. 570)
-    static int toMin(String t) {
-        String[] p = t.split(":");
-        return Integer.parseInt(p[0]) * 60 + Integer.parseInt(p[1]);
+    // ------------------------- Time & Label Helpers -------------------------
+
+    // Validate "HH:MM" format and convert to minutes from midnight; returns -1 if invalid
+    static int parseTime(String timeText) {
+        if (timeText == null) return -1;
+        String trimmed = timeText.trim();
+        String[] parts = trimmed.split(":");
+        if (parts.length != 2) return -1;
+        try {
+            int hours = Integer.parseInt(parts[0]);
+            int minutes = Integer.parseInt(parts[1]);
+            if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) {
+                return -1;
+            }
+            return hours * 60 + minutes;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
     }
 
-    static String fmt(int m) {
-        return String.format("%02d:%02d", m / 60, m % 60);
+    static int toMin(String timeText) {
+        return parseTime(timeText);
     }
 
-    static String fmt12(int m) {
-        int h = m / 60, min = m % 60;
-        String ampm = (h < 12) ? "AM" : "PM";
-        int h12 = (h % 12 == 0) ? 12 : h % 12;
-        return String.format("%02d:%02d %s", h12, min, ampm);
+    static String fmt(int totalMinutes) {
+        return String.format("%02d:%02d", totalMinutes / 60, totalMinutes % 60);
     }
 
-    static String priorityText(int p) {
-        return p == 1 ? "Emergency" : (p == 2 ? "Urgent" : "Normal");
+    static String fmt12(int totalMinutes) {
+        int hours = totalMinutes / 60;
+        int minutes = totalMinutes % 60;
+        String period = (hours < 12) ? "AM" : "PM";
+        int hour12 = (hours % 12 == 0) ? 12 : hours % 12;
+        return String.format("%02d:%02d %s", hour12, minutes, period);
     }
 
-    // Appointment entity (interval = [start, end))
+    static String priorityText(int priority) {
+        if (priority == 1) return "Emergency";
+        if (priority == 2) return "Urgent";
+        return "Normal";
+    }
+
+    // ------------------------- Domain Models -------------------------
+
+    static class Patient {
+        String id;
+        String name;
+
+        Patient(String id, String name) {
+            this.id = id;
+            this.name = name;
+        }
+
+        public String toString() {
+            return id + " - " + name;
+        }
+    }
+
+    // Half-open interval [start, end) allows back-to-back bookings like 09:00-09:30 and 09:30-10:00
     static class Appointment {
+        String patientId;
         String patient;
-        int start, end, priority; // priority: 1 = Emergency, 2 = Urgent, 3 = Normal
+        int start;
+        int end;
+        int priority; // 1 = Emergency, 2 = Urgent, 3 = Normal
 
-        Appointment(String patient, int start, int duration, int priority) {
-            this.patient = patient;
+        Appointment(String patientId, String patientName, int start, int duration, int priority) {
+            this.patientId = patientId;
+            this.patient = patientName;
             this.start = start;
             this.end = start + duration;
             this.priority = priority;
         }
 
         public String toString() {
-            return fmt12(start) + " - " + fmt12(end) + " | " + patient + " (" + priorityText(priority) + ")";
+            return fmt12(start) + " - " + fmt12(end) + " | "
+                    + patient + " [" + patientId + "] (" + priorityText(priority) + ")";
         }
     }
 
-    // Waitlist request when a slot is busy
+    // Waiting-list entry with an arrival counter to keep FIFO tie-breaking for equal priorities
     static class Request {
+        String patientId;
         String patient;
-        int duration, priority;
+        int duration;
+        int priority;
+        int arrivalOrder;
 
-        Request(String patient, int duration, int priority) {
-            this.patient = patient;
+        Request(String patientId, String patientName, int duration, int priority, int arrivalOrder) {
+            this.patientId = patientId;
+            this.patient = patientName;
             this.duration = duration;
             this.priority = priority;
+            this.arrivalOrder = arrivalOrder;
         }
     }
 
-    // Textbook AVL Tree storing non-overlapping appointments sorted by start time
-    static class AVLSchedule {
+    // ------------------------- Manual AVL Tree -------------------------
 
-    //Defining the AVL tree Stucture    
+    static class AVLSchedule {
         static class Node {
             Appointment appt;
             int height = 1;
-            Node left, right;
+            Node left;
+            Node right;
 
-            Node(Appointment a) { this.appt = a; }
+            Node(Appointment appt) {
+                this.appt = appt;
+            }
         }
 
         Node root;
 
-    // Helping methods for checking balance factors and height
-        int height(Node n) { return n == null ? 0 : n.height; }
-        int balanceFactor(Node n) { return n == null ? 0 : height(n.left) - height(n.right); }
-        void updateHeight(Node n) { n.height = 1 + Math.max(height(n.left), height(n.right)); }
-    
-        //Defining right rotation
+        int height(Node n) {
+            return n == null ? 0 : n.height;
+        }
+
+        int balanceFactor(Node n) {
+            return n == null ? 0 : height(n.left) - height(n.right);
+        }
+
+        void updateHeight(Node n) {
+            n.height = 1 + Math.max(height(n.left), height(n.right));
+        }
+
         Node rightRotate(Node y) {
             Node x = y.left;
             y.left = x.right;
@@ -89,7 +147,7 @@ public class MedicalAppointmentSystem {
             updateHeight(x);
             return x;
         }
-        //Defining left rotation
+
         Node leftRotate(Node x) {
             Node y = x.right;
             x.right = y.left;
@@ -98,22 +156,29 @@ public class MedicalAppointmentSystem {
             updateHeight(y);
             return y;
         }
-        //Balencing the tree after insertion or deletion
+
         Node balance(Node n) {
             updateHeight(n);
             int bf = balanceFactor(n);
-            if (bf > 1) { // Left heavy
-                if (balanceFactor(n.left) < 0) n.left = leftRotate(n.left); // LR
-                return rightRotate(n); // LL
+
+            // Left heavy
+            if (bf > 1) {
+                if (balanceFactor(n.left) < 0) {
+                    n.left = leftRotate(n.left); // LR case
+                }
+                return rightRotate(n); // LL case
             }
-            if (bf < -1) { // Right heavy
-                if (balanceFactor(n.right) > 0) n.right = rightRotate(n.right); // RL
-                return leftRotate(n); // RR
+            // Right heavy
+            if (bf < -1) {
+                if (balanceFactor(n.right) > 0) {
+                    n.right = rightRotate(n.right); // RL case
+                }
+                return leftRotate(n); // RR case
             }
             return n;
         }
 
-        // Interval overlap check in O(log n)
+        // Interval overlap check in O(log n) because all stored appointments are disjoint
         boolean hasOverlap(Node n, int start, int end) {
             if (n == null) return false;
             if (end <= n.appt.start) return hasOverlap(n.left, start, end);
@@ -128,24 +193,34 @@ public class MedicalAppointmentSystem {
             return n.appt;
         }
 
-        Node insert(Node n, Appointment a) {
-            if (n == null) return new Node(a);
-            if (a.start < n.appt.start) n.left = insert(n.left, a);
-            else n.right = insert(n.right, a);
+        Node insert(Node n, Appointment appt) {
+            if (n == null) return new Node(appt);
+            if (appt.start < n.appt.start) {
+                n.left = insert(n.left, appt);
+            } else {
+                n.right = insert(n.right, appt);
+            }
             return balance(n);
         }
 
         Node delete(Node n, int start) {
             if (n == null) return null;
-            if (start < n.appt.start) n.left = delete(n.left, start);
-            else if (start > n.appt.start) n.right = delete(n.right, start);
-            else {
-                if (n.left == null || n.right == null)
+            if (start < n.appt.start) {
+                n.left = delete(n.left, start);
+            } else if (start > n.appt.start) {
+                n.right = delete(n.right, start);
+            } else {
+                // Node with 0 or 1 child
+                if (n.left == null || n.right == null) {
                     return (n.left != null) ? n.left : n.right;
-                Node succ = n.right;
-                while (succ.left != null) succ = succ.left;
-                n.appt = succ.appt;
-                n.right = delete(n.right, succ.appt.start);
+                }
+                // Node with 2 children: replace with in-order successor
+                Node successor = n.right;
+                while (successor.left != null) {
+                    successor = successor.left;
+                }
+                n.appt = successor.appt;
+                n.right = delete(n.right, successor.appt.start);
             }
             return balance(n);
         }
@@ -158,11 +233,20 @@ public class MedicalAppointmentSystem {
         }
     }
 
+    // ------------------------- Doctor Record -------------------------
+
     static class Doctor {
-        String id, name;
-        int workStart = toMin("09:00"), workEnd = toMin("13:00");
+        String id;
+        String name;
+        int workStart = 9 * 60; // 09:00 AM
+        int workEnd = 13 * 60;  // 01:00 PM
         AVLSchedule schedule = new AVLSchedule();
-        PriorityQueue<Request> urgentPQ = new PriorityQueue<>(Comparator.comparingInt(r -> r.priority));
+
+        // PriorityQueue ordered by priority first (1 before 2), then FIFO arrivalOrder
+        PriorityQueue<Request> urgentPQ = new PriorityQueue<>(
+                Comparator.comparingInt((Request r) -> r.priority)
+                        .thenComparingInt(r -> r.arrivalOrder)
+        );
         Queue<Request> normalQueue = new LinkedList<>();
 
         Doctor(String id, String name) {
@@ -170,134 +254,266 @@ public class MedicalAppointmentSystem {
             this.name = name;
         }
 
-        // Scan gaps between sorted appointments to find earliest free slot
-        int earliestFreeSlot(int duration) {
-            List<Appointment> list = new ArrayList<>();
-            schedule.inOrder(schedule.root, list);
-            int cur = workStart;
-            for (Appointment a : list) {
-                if (a.start - cur >= duration) return cur;
-                cur = Math.max(cur, a.end);
+        // Scan sorted intervals to find the earliest free gap of at least `duration` minutes
+            int earliestFreeSlot(int duration) {
+                List<Appointment> list = new ArrayList<>();
+                schedule.inOrder(schedule.root, list);
+                int cur = workStart;
+                for (Appointment a : list) {
+                    if (a.start - cur >= duration) {
+                        return cur;
+                    }
+                    cur = Math.max(cur, a.end);
+                }
+                return (workEnd - cur >= duration) ? cur : -1;
             }
-            return (workEnd - cur >= duration) ? cur : -1;
         }
-    }
 
-    // HashMap for O(1) doctor lookup
+    // ------------------------- System Storage & Operations -------------------------
+
     static Map<String, Doctor> doctors = new HashMap<>();
+    static Map<String, Patient> patients = new HashMap<>();
+    static int arrivalCounter = 1;
 
-    static void addDoctor(String id, String name) {
-        doctors.put(id, new Doctor(id, name));
+    static boolean addDoctor(String id, String name) {
+        if (id == null || id.trim().isEmpty() || name == null || name.trim().isEmpty()) {
+            System.out.println("Error: Doctor ID and name cannot be empty.");
+            return false;
+        }
+        String cleanId = id.trim();
+        if (doctors.containsKey(cleanId)) {
+            System.out.println("Error: Doctor ID '" + cleanId + "' is already registered.");
+            return false;
+        }
+        doctors.put(cleanId, new Doctor(cleanId, name.trim()));
+        System.out.println("Registered Doctor: " + cleanId + " - " + name.trim());
+        return true;
     }
 
-    static void book(String docId, String patient, String time, int duration, int priority) {
-        Doctor d = doctors.get(docId);
-        int start = toMin(time), end = start + duration;
+    static boolean registerPatient(String id, String name) {
+        if (id == null || id.trim().isEmpty() || name == null || name.trim().isEmpty()) {
+            System.out.println("Error: Patient ID and name cannot be empty.");
+            return false;
+        }
+        String cleanId = id.trim();
+        if (patients.containsKey(cleanId)) {
+            System.out.println("Error: Patient ID '" + cleanId + "' is already registered.");
+            return false;
+        }
+        patients.put(cleanId, new Patient(cleanId, name.trim()));
+        System.out.println("Registered Patient: " + cleanId + " - " + name.trim());
+        return true;
+    }
+
+    static boolean book(String docId, String patientId, String time, int duration, int priority) {
+        if (docId == null || !doctors.containsKey(docId.trim())) {
+            System.out.println("Error: Doctor ID '" + docId + "' does not exist.");
+            return false;
+        }
+        if (patientId == null || !patients.containsKey(patientId.trim())) {
+            System.out.println("Error: Patient ID '" + patientId + "' is not registered.");
+            return false;
+        }
+        if (duration <= 0) {
+            System.out.println("Error: Appointment duration must be greater than 0 minutes.");
+            return false;
+        }
+        if (priority < 1 || priority > 3) {
+            System.out.println("Error: Priority must be 1 (Emergency), 2 (Urgent), or 3 (Normal).");
+            return false;
+        }
+
+        int start = parseTime(time);
+        if (start == -1) {
+            System.out.println("Error: Invalid time '" + time + "'. Please use HH:MM format (00:00 to 23:59).");
+            return false;
+        }
+
+        Doctor d = doctors.get(docId.trim());
+        Patient p = patients.get(patientId.trim());
+        int end = start + duration;
 
         if (start < d.workStart || end > d.workEnd) {
-            System.out.println("Rejected: outside working hours.");
-            return;
+            System.out.println("Rejected: Appointment (" + fmt12(start) + " - " + fmt12(end)
+                    + ") must fit within working hours (" + fmt12(d.workStart) + " - " + fmt12(d.workEnd) + ").");
+            return false;
         }
+
         if (!d.schedule.hasOverlap(d.schedule.root, start, end)) {
-            Appointment a = new Appointment(patient, start, duration, priority);
-            d.schedule.root = d.schedule.insert(d.schedule.root, a);
-            System.out.println("Booked with " + d.name + ": " + a);
-        } else {
-            Request req = new Request(patient, duration, priority);
-            if (priority <= 2) {
-                d.urgentPQ.offer(req);
-                System.out.println("Slot busy -> Added " + patient + " to Urgent PriorityQueue.");
-            } else {
-                d.normalQueue.offer(req);
-                System.out.println("Slot busy -> Added " + patient + " to Normal FIFO Queue.");
-            }
+            Appointment appt = new Appointment(p.id, p.name, start, duration, priority);
+            d.schedule.root = d.schedule.insert(d.schedule.root, appt);
+            System.out.println("Booked with " + d.name + ": " + appt);
+            return true;
         }
+
+        // Slot overlaps: place into Urgent PriorityQueue or Normal FIFO Queue
+        Request req = new Request(p.id, p.name, duration, priority, arrivalCounter++);
+        if (priority <= 2) {
+            d.urgentPQ.offer(req);
+            System.out.println("Slot busy -> Added " + p.name + " [" + p.id + "] to Urgent PriorityQueue ("
+                    + priorityText(priority) + ").");
+        } else {
+            d.normalQueue.offer(req);
+            System.out.println("Slot busy -> Added " + p.name + " [" + p.id + "] to Normal FIFO Queue.");
+        }
+        return true;
     }
 
-    static void cancel(String docId, String time) {
-        Doctor d = doctors.get(docId);
-        int start = toMin(time);
+    static boolean cancel(String docId, String time) {
+        if (docId == null || !doctors.containsKey(docId.trim())) {
+            System.out.println("Error: Doctor ID '" + docId + "' does not exist.");
+            return false;
+        }
+        int start = parseTime(time);
+        if (start == -1) {
+            System.out.println("Error: Invalid time '" + time + "'. Please use HH:MM format.");
+            return false;
+        }
+
+        Doctor d = doctors.get(docId.trim());
         Appointment target = d.schedule.find(d.schedule.root, start);
-        if (target == null) return;
+        if (target == null) {
+            System.out.println("No appointment found starting at " + fmt12(start) + " for " + d.name + ".");
+            return false;
+        }
 
         int freedGap = target.end - target.start;
         d.schedule.root = d.schedule.delete(d.schedule.root, start);
         System.out.println("Cancelled: " + target);
 
-        // Give freed slot to Urgent PriorityQueue first, else Normal Queue
-        Request next = (!d.urgentPQ.isEmpty() && d.urgentPQ.peek().duration <= freedGap)
-                ? d.urgentPQ.poll()
-                : (!d.normalQueue.isEmpty() && d.normalQueue.peek().duration <= freedGap ? d.normalQueue.poll() : null);
+        // Simple waitlist rule: check the first urgent request, else the first normal request
+        Request promoted = null;
+        if (!d.urgentPQ.isEmpty() && d.urgentPQ.peek().duration <= freedGap) {
+            promoted = d.urgentPQ.poll();
+        } else if (!d.normalQueue.isEmpty() && d.normalQueue.peek().duration <= freedGap) {
+            promoted = d.normalQueue.poll();
+        }
 
-        if (next != null) {
-            Appointment a = new Appointment(next.patient, target.start, next.duration, next.priority);
-            d.schedule.root = d.schedule.insert(d.schedule.root, a);
-            System.out.println("  -> Reassigned freed slot to waitlist: " + a);
+        if (promoted != null) {
+            Appointment replacement = new Appointment(
+                    promoted.patientId, promoted.patient, target.start, promoted.duration, promoted.priority);
+            d.schedule.root = d.schedule.insert(d.schedule.root, replacement);
+            System.out.println("  -> Reassigned freed slot to waiting patient: " + replacement);
+        } else if (!d.urgentPQ.isEmpty() || !d.normalQueue.isEmpty()) {
+            System.out.println("  -> Freed " + freedGap + " mins slot, but first waiting request does not fit.");
+        }
+        return true;
+    }
+
+    static boolean reschedule(String docId, String oldTime, String newTime) {
+        if (docId == null || !doctors.containsKey(docId.trim())) {
+            System.out.println("Error: Doctor ID '" + docId + "' does not exist.");
+            return false;
+        }
+        int oldStart = parseTime(oldTime);
+        int newStart = parseTime(newTime);
+        if (oldStart == -1 || newStart == -1) {
+            System.out.println("Error: Invalid time format. Please use HH:MM.");
+            return false;
+        }
+
+        Doctor d = doctors.get(docId.trim());
+        Appointment target = d.schedule.find(d.schedule.root, oldStart);
+        if (target == null) {
+            System.out.println("No appointment found starting at " + fmt12(oldStart) + " for " + d.name + ".");
+            return false;
+        }
+
+        int duration = target.end - target.start;
+        int newEnd = newStart + duration;
+        if (newStart < d.workStart || newEnd > d.workEnd) {
+            System.out.println("Reschedule failed: new time (" + fmt12(newStart) + " - " + fmt12(newEnd)
+                    + ") is outside working hours (" + fmt12(d.workStart) + " - " + fmt12(d.workEnd) + ").");
+            return false;
+        }
+
+        // Remove temporarily so shifting an appointment does not collide with its own old slot
+        d.schedule.root = d.schedule.delete(d.schedule.root, oldStart);
+        if (!d.schedule.hasOverlap(d.schedule.root, newStart, newEnd)) {
+            Appointment moved = new Appointment(
+                    target.patientId, target.patient, newStart, duration, target.priority);
+            d.schedule.root = d.schedule.insert(d.schedule.root, moved);
+            System.out.println("Rescheduled: " + moved);
+            return true;
+        } else {
+            // Rollback: preserve the original appointment on conflict
+            d.schedule.root = d.schedule.insert(d.schedule.root, target);
+            System.out.println("Reschedule failed: new slot (" + fmt12(newStart) + " - " + fmt12(newEnd)
+                    + ") overlaps with an existing appointment. Original slot preserved.");
+            return false;
         }
     }
 
-    static void reschedule(String docId, String oldTime, String newTime) {
-        Doctor d = doctors.get(docId);
-        int oldStart = toMin(oldTime), newStart = toMin(newTime);
-        Appointment target = d.schedule.find(d.schedule.root, oldStart);
-        if (target == null) return;
+    static class SlotCandidate {
+        String docId;
+        String docName;
+        int startTime;
 
-        int duration = target.end - target.start;
-        d.schedule.root = d.schedule.delete(d.schedule.root, oldStart);
-
-        if (!d.schedule.hasOverlap(d.schedule.root, newStart, newStart + duration)) {
-            Appointment moved = new Appointment(target.patient, newStart, duration, target.priority);
-            d.schedule.root = d.schedule.insert(d.schedule.root, moved);
-            System.out.println("Rescheduled " + target.patient + " to " + fmt(newStart));
-        } else {
-            d.schedule.root = d.schedule.insert(d.schedule.root, target); // restore old slot
-            System.out.println("Reschedule failed: new slot overlaps.");
+        SlotCandidate(String docId, String docName, int startTime) {
+            this.docId = docId;
+            this.docName = docName;
+            this.startTime = startTime;
         }
     }
 
     // Min-Heap across doctors to find the earliest available slot
     static void findNextAvailable(int duration) {
-        PriorityQueue<String[]> minHeap = new PriorityQueue<>(
-                Comparator.comparingInt(x -> Integer.parseInt(x[1])));
+        if (duration <= 0) {
+            System.out.println("Error: Duration must be greater than 0 minutes.");
+            return;
+        }
+        if (doctors.isEmpty()) {
+            System.out.println("No doctors registered yet.");
+            return;
+        }
+
+        PriorityQueue<SlotCandidate> minHeap = new PriorityQueue<>(
+                Comparator.comparingInt(s -> s.startTime)
+        );
         for (Doctor d : doctors.values()) {
             int slot = d.earliestFreeSlot(duration);
-            if (slot != -1) minHeap.offer(new String[]{d.name, String.valueOf(slot)});
+            if (slot != -1) {
+                minHeap.offer(new SlotCandidate(d.id, d.name, slot));
+            }
         }
-        if (!minHeap.isEmpty()) {
-            String[] best = minHeap.peek();
-            System.out.println("Next available " + duration + "m slot: " + best[0]
-                    + " at " + fmt(Integer.parseInt(best[1])));
+
+        if (minHeap.isEmpty()) {
+            System.out.println("No available slot of " + duration + " minutes exists for any doctor.");
+        } else {
+            SlotCandidate best = minHeap.peek();
+            System.out.println("Next available " + duration + " mins slot: "
+                    + best.docName + " (" + best.docId + ") at "
+                    + fmt12(best.startTime) + " - " + fmt12(best.startTime + duration));
         }
     }
 
     static void printSchedule(String docId) {
-        Doctor d = doctors.get(docId);
-        if (d == null) {
-            System.out.println("Doctor not found: " + docId);
+        if (docId == null || !doctors.containsKey(docId.trim())) {
+            System.out.println("Error: Doctor ID '" + docId + "' does not exist.");
             return;
         }
-
+        Doctor d = doctors.get(docId.trim());
         List<Appointment> list = new ArrayList<>();
         d.schedule.inOrder(d.schedule.root, list);
 
-        System.out.println("\n================================================================");
+        System.out.println("\n======================================================================");
         System.out.println("Doctor: " + d.name + " (" + d.id + ")  |  Hours: "
                 + fmt12(d.workStart) + " - " + fmt12(d.workEnd));
-        System.out.println("----------------------------------------------------------------");
+        System.out.println("----------------------------------------------------------------------");
 
         System.out.println("Confirmed Appointments:");
         if (list.isEmpty()) {
             System.out.println("  (No appointments scheduled yet)");
         } else {
-            System.out.printf("  %-3s | %-19s | %-8s | %-12s | %s%n",
+            System.out.printf("  %-3s | %-19s | %-8s | %-18s | %s%n",
                     "No", "Time", "Duration", "Patient", "Priority");
-            System.out.println("  ----+---------------------+----------+--------------+----------");
+            System.out.println("  ----+---------------------+----------+--------------------+----------");
             int idx = 1;
             for (Appointment a : list) {
                 int mins = a.end - a.start;
-                System.out.printf("  %-3d | %-19s | %-8s | %-12s | %s%n",
+                System.out.printf("  %-3d | %-19s | %-8s | %-18s | %s%n",
                         idx++, fmt12(a.start) + " - " + fmt12(a.end),
-                        mins + " mins", a.patient, priorityText(a.priority));
+                        mins + " mins", a.patient + " (" + a.patientId + ")", priorityText(a.priority));
             }
         }
 
@@ -317,43 +533,177 @@ public class MedicalAppointmentSystem {
                     + " (" + (d.workEnd - cur) + " mins free)");
             hasFree = true;
         }
-        if (!hasFree) System.out.println("  - (No free slots remaining)");
+        if (!hasFree) {
+            System.out.println("  - (No free slots remaining)");
+        }
+        System.out.println("======================================================================\n");
+    }
 
-        System.out.println("\nUrgent / Emergency Waiting List:");
+    static void displayWaitingList(String docId) {
+        if (docId == null || !doctors.containsKey(docId.trim())) {
+            System.out.println("Error: Doctor ID '" + docId + "' does not exist.");
+            return;
+        }
+        Doctor d = doctors.get(docId.trim());
+
+        System.out.println("\n--- Waiting Lists for " + d.name + " (" + d.id + ") ---");
+        System.out.println("Urgent / Emergency PriorityQueue:");
         if (d.urgentPQ.isEmpty()) {
-            System.out.println("  - (No patients waiting)");
+            System.out.println("  (Empty)");
         } else {
-            List<Request> urgent = new ArrayList<>(d.urgentPQ);
-            urgent.sort(Comparator.comparingInt(r -> r.priority));
-            for (Request r : urgent) {
-                System.out.println("  - " + r.patient + " (" + r.duration + " mins, "
-                        + priorityText(r.priority) + ")");
+            List<Request> urgentList = new ArrayList<>(d.urgentPQ);
+            urgentList.sort(Comparator.comparingInt((Request r) -> r.priority)
+                    .thenComparingInt(r -> r.arrivalOrder));
+            for (Request r : urgentList) {
+                System.out.println("  - " + r.patient + " [" + r.patientId + "] | "
+                        + r.duration + " mins | " + priorityText(r.priority));
             }
         }
 
-        System.out.println("\nNormal Waiting List:");
+        System.out.println("Normal FIFO Queue:");
         if (d.normalQueue.isEmpty()) {
-            System.out.println("  - (No patients waiting)");
+            System.out.println("  (Empty)");
         } else {
             for (Request r : d.normalQueue) {
-                System.out.println("  - " + r.patient + " (" + r.duration + " mins, Normal)");
+                System.out.println("  - " + r.patient + " [" + r.patientId + "] | "
+                        + r.duration + " mins | Normal");
             }
         }
-        System.out.println("================================================================\n");
+        System.out.println("--------------------------------------------------\n");
+    }
+
+    // ------------------------- Menu Helpers -------------------------
+
+    static int readInt(Scanner sc, String prompt) {
+        System.out.print(prompt);
+        if (!sc.hasNextLine()) return -1;
+        String input = sc.nextLine().trim();
+        try {
+            return Integer.parseInt(input);
+        } catch (NumberFormatException e) {
+            return Integer.MIN_VALUE;
+        }
+    }
+
+    static String readLine(Scanner sc, String prompt) {
+        System.out.print(prompt);
+        return sc.hasNextLine() ? sc.nextLine().trim() : "";
+    }
+
+    static void loadDummyData() {
+        System.out.println("--- Loading Sample Data ---");
+        addDoctor("D1", "Dr. Sharma");
+        addDoctor("D2", "Dr. Iyer");
+        addDoctor("D3", "Dr. Verma");
+
+        registerPatient("P1", "Rahul");
+        registerPatient("P2", "Sneha");
+        registerPatient("P3", "Ananya");
+        registerPatient("P4", "Vikram");
+        registerPatient("P5", "Meera");
+        registerPatient("P6", "Kabir");
+        registerPatient("P7", "Priya");
+        registerPatient("P8", "Rohan");
+
+        book("D1", "P1", "09:00", 30, 3);
+        book("D1", "P2", "09:30", 30, 3);
+        book("D1", "P3", "10:30", 30, 1);
+        book("D1", "P4", "09:00", 30, 3); // goes to Normal FIFO Queue
+        book("D1", "P5", "09:00", 30, 1); // goes to Urgent PriorityQueue
+
+        book("D2", "P6", "09:00", 45, 2);
+        book("D2", "P7", "10:00", 30, 3);
+        book("D2", "P8", "09:00", 30, 2); // goes to Urgent PriorityQueue
+        System.out.println("--- Sample Data Loaded ---");
     }
 
     public static void main(String[] args) {
-        addDoctor("D1", "Dr. Sharma");
-        addDoctor("D2", "Dr. Iyer");
+        loadDummyData();
+        Scanner sc = new Scanner(System.in);
+        boolean running = true;
 
-        book("D1", "Rahul", "09:00", 30, 3);
-        book("D1", "Sneha", "10:00", 30, 3);
-        book("D1", "Vikram", "09:00", 30, 3); // Conflict -> Normal Queue
-        book("D1", "Ananya", "09:00", 30, 1); // Conflict -> Urgent PriorityQueue
+        while (running) {
+            System.out.println("\n=== Medical Appointment Scheduling System ===");
+            System.out.println("1. Register Doctor");
+            System.out.println("2. Register Patient");
+            System.out.println("3. Book Appointment");
+            System.out.println("4. Cancel Appointment");
+            System.out.println("5. Reschedule Appointment");
+            System.out.println("6. Find Next Available Slot");
+            System.out.println("7. Display Doctor Schedule");
+            System.out.println("8. Display Waiting List");
+            System.out.println("9. Exit");
 
-        findNextAvailable(30);               // Min-Heap query
-        cancel("D1", "09:00");               // Assigns 09:00 to Ananya (Priority 1)
-        reschedule("D1", "10:00", "11:00");  // Moves Sneha to 11:00
-        printSchedule("D1");
+            int choice = readInt(sc, "Enter your choice (1-9): ");
+            switch (choice) {
+                case 1: {
+                    String docId = readLine(sc, "Enter Doctor ID: ");
+                    String docName = readLine(sc, "Enter Doctor Name: ");
+                    addDoctor(docId, docName);
+                    break;
+                }
+                case 2: {
+                    String patId = readLine(sc, "Enter Patient ID: ");
+                    String patName = readLine(sc, "Enter Patient Name: ");
+                    registerPatient(patId, patName);
+                    break;
+                }
+                case 3: {
+                    String docId = readLine(sc, "Enter Doctor ID: ");
+                    String patId = readLine(sc, "Enter Patient ID: ");
+                    String time = readLine(sc, "Enter Start Time (HH:MM, 09:00-13:00): ");
+                    int duration = readInt(sc, "Enter Duration (minutes): ");
+                    int priority = readInt(sc, "Enter Priority (1=Emergency, 2=Urgent, 3=Normal): ");
+                    if (duration == Integer.MIN_VALUE || priority == Integer.MIN_VALUE) {
+                        System.out.println("Error: Please enter valid integer values for duration and priority.");
+                    } else {
+                        book(docId, patId, time, duration, priority);
+                    }
+                    break;
+                }
+                case 4: {
+                    String docId = readLine(sc, "Enter Doctor ID: ");
+                    String time = readLine(sc, "Enter Appointment Start Time to Cancel (HH:MM): ");
+                    cancel(docId, time);
+                    break;
+                }
+                case 5: {
+                    String docId = readLine(sc, "Enter Doctor ID: ");
+                    String oldTime = readLine(sc, "Enter Current Start Time (HH:MM): ");
+                    String newTime = readLine(sc, "Enter New Start Time (HH:MM): ");
+                    reschedule(docId, oldTime, newTime);
+                    break;
+                }
+                case 6: {
+                    int duration = readInt(sc, "Enter Required Duration (minutes): ");
+                    if (duration == Integer.MIN_VALUE) {
+                        System.out.println("Error: Please enter a valid integer duration.");
+                    } else {
+                        findNextAvailable(duration);
+                    }
+                    break;
+                }
+                case 7: {
+                    String docId = readLine(sc, "Enter Doctor ID: ");
+                    printSchedule(docId);
+                    break;
+                }
+                case 8: {
+                    String docId = readLine(sc, "Enter Doctor ID: ");
+                    displayWaitingList(docId);
+                    break;
+                }
+                case 9:
+                    running = false;
+                    System.out.println("Exiting Medical Appointment Scheduling System.");
+                    break;
+                case -1:
+                    running = false;
+                    break;
+                default:
+                    System.out.println("Invalid choice. Please enter a number between 1 and 9.");
+            }
+        }
+        sc.close();
     }
 }
