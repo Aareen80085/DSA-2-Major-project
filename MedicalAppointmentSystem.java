@@ -1,20 +1,8 @@
 import java.util.*;
 
-/*
- * Case Study 203: Medical Appointment Scheduling and Doctor Allocation
- * Undergraduate DSA Implementation in Java (Single-Day Scheduling: 09:00 AM - 01:00 PM)
- *
- * Data Structures Used:
- *  1. HashMap        -> Store and look up Doctor and Patient records in O(1) average time
- *  2. AVL Tree       -> Manually implemented self-balancing BST sorted by start time
- *  3. Interval Logic -> O(log n) overlap detection and linear gap scanning
- *  4. Min-Heap       -> PriorityQueue to find the earliest free slot across all doctors
- *  5. PriorityQueue  -> Urgent/Emergency waiting list (ordered by priority, then arrival order)
- *  6. Queue (FIFO)   -> Normal waiting list (first-come, first-served)
- */
 public class MedicalAppointmentSystem {
 
-    // ------------------------- Time & Label Helpers -------------------------
+    // Time & Label Helpers
 
     // Validate "HH:MM" format and convert to minutes from midnight; returns -1 if invalid
     static int parseTime(String timeText) {
@@ -56,7 +44,6 @@ public class MedicalAppointmentSystem {
         return "Normal";
     }
 
-    // ------------------------- Domain Models -------------------------
 
     static class Patient {
         String id;
@@ -111,7 +98,7 @@ public class MedicalAppointmentSystem {
         }
     }
 
-    // ------------------------- Manual AVL Tree -------------------------
+    // Manual AVL Tree 
 
     static class AVLSchedule {
         static class Node {
@@ -233,7 +220,7 @@ public class MedicalAppointmentSystem {
         }
     }
 
-    // ------------------------- Doctor Record -------------------------
+    //Doctor Record 
 
     static class Doctor {
         String id;
@@ -269,7 +256,7 @@ public class MedicalAppointmentSystem {
             }
         }
 
-    // ------------------------- System Storage & Operations -------------------------
+    //  System Storage & Operations
 
     static Map<String, Doctor> doctors = new HashMap<>();
     static Map<String, Patient> patients = new HashMap<>();

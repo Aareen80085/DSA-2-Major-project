@@ -1,0 +1,511 @@
+Case Study 203: Medical Appointment Scheduling and Doctor Allocation
+
+1. Main Algorithm
+
+Create a HashMap to store doctors
+Create a HashMap to store patients
+Initialize arrivalCounter = 1
+
+Load sample doctors, patients and appointments
+
+REPEAT
+
+    Display the following menu
+
+    1. Register Doctor
+    2. Register Patient
+    3. Book Appointment
+    4. Cancel Appointment
+    5. Reschedule Appointment
+    6. Find Next Available Slot
+    7. Display Doctor Schedule
+    8. Display Waiting List
+    9. Exit
+
+    Read user's choice
+
+    SWITCH choice
+        CASE 1: Call addDoctor()
+        CASE 2: Call registerPatient()
+        CASE 3: Call book()
+        CASE 4: Call cancel()
+        CASE 5: Call reschedule()
+        CASE 6: Call findNextAvailable()
+        CASE 7: Call printSchedule()
+        CASE 8: Call displayWaitingList()
+        CASE 9: Exit the program
+        DEFAULT: Display "Invalid choice"
+
+UNTIL choice = 9
+
+STOP
+
+
+2. Register Doctor
+
+Data Structure Used — HashMap
+
+text
+FUNCTION addDoctor(id, name)
+
+    IF id or name is empty
+        Display "Invalid details"
+        RETURN
+
+    IF doctor ID already exists in HashMap
+        Display "Doctor already registered"
+        RETURN
+
+    Create a new doctor
+
+    Set working hours from 09:00 to 13:00
+    Create an empty AVL tree for appointments
+    Create an empty priority queue for urgent patients
+    Create an empty queue for normal patients
+
+    Store the doctor in HashMap using doctor ID
+
+    Display "Doctor registered successfully"
+
+END FUNCTION
+
+
+3. Register Patient
+
+Data Structure Used — HashMap
+
+
+FUNCTION registerPatient(id, name)
+
+    IF id or name is empty
+        Display "Invalid details"
+        RETURN
+
+    IF patient ID already exists in HashMap
+        Display "Patient already registered"
+        RETURN
+
+    Create a new patient
+
+    Store the patient in HashMap using patient ID
+
+    Display "Patient registered successfully"
+
+END FUNCTION
+
+
+4. Convert Time into Minutes
+
+
+FUNCTION parseTime(time)
+
+    Separate hours and minutes from time
+
+    IF time is invalid
+        RETURN -1
+
+    totalMinutes = hours * 60 + minutes
+
+    RETURN totalMinutes
+
+END FUNCTION
+
+
+5. Book Appointment
+
+Data Structures Used — HashMap, AVL Tree, Priority Queue and Queue
+
+
+FUNCTION book(docId, patientId, time, duration, priority)
+
+    IF doctor or patient does not exist
+        Display "Invalid ID"
+        RETURN
+
+    IF duration <= 0 OR priority is not between 1 and 3
+        Display "Invalid input"
+        RETURN
+
+    Get doctor and patient details from HashMap
+
+    Convert time into minutes
+
+    IF time is invalid
+        Display "Invalid time"
+        RETURN
+
+    start = converted time
+    end = start + duration
+
+    IF start < workStart OR end > workEnd
+        Display "Outside working hours"
+        RETURN
+
+    IF hasOverlap(root, start, end) is FALSE
+
+        Create a new appointment
+        Insert appointment into doctor's AVL tree
+
+        Display "Appointment booked successfully"
+
+    ELSE
+
+        Create a waiting request
+        Assign current arrivalCounter to request
+        Increment arrivalCounter
+
+        IF priority is 1 or 2
+            Add request to urgent priority queue
+        ELSE
+            Add request to normal queue
+
+        Display "Patient added to waiting list"
+
+END FUNCTION
+
+6. Check Appointment Overlap
+
+DSA Concept Used — Interval Processing and AVL Tree
+
+FUNCTION hasOverlap(node, start, end)
+
+    IF node is NULL
+        RETURN FALSE
+
+    IF end <= node.appointment.start
+        RETURN hasOverlap(node.left, start, end)
+
+    ELSE IF start >= node.appointment.end
+        RETURN hasOverlap(node.right, start, end)
+
+    ELSE
+        RETURN TRUE
+
+END FUNCTION
+
+7. Insert Appointment into AVL Tree
+
+FUNCTION insert(node, appointment)
+
+    IF node is NULL
+        Create and return a new node
+
+    IF appointment.start < node.appointment.start
+        node.left = insert(node.left, appointment)
+
+    ELSE
+        node.right = insert(node.right, appointment)
+
+    RETURN balance(node)
+
+END FUNCTION
+
+8. Balance the AVL Tree
+
+FUNCTION balance(node)
+
+    Update the height of the node
+
+    balanceFactor = height(left) - height(right)
+
+    IF balanceFactor > 1
+
+        IF left child is right-heavy
+            Perform left rotation on left child
+
+        RETURN right rotation on current node
+
+    IF balanceFactor < -1
+
+        IF right child is left-heavy
+            Perform right rotation on right child
+
+        RETURN left rotation on current node
+
+    RETURN node
+
+END FUNCTION
+
+9. Search for an Appointment
+
+FUNCTION find(node, start)
+
+    IF node is NULL
+        RETURN NULL
+
+    IF start < node.appointment.start
+        RETURN find(node.left, start)
+
+    ELSE IF start > node.appointment.start
+        RETURN find(node.right, start)
+
+    ELSE
+        RETURN node.appointment
+
+END FUNCTION
+
+10. Delete Appointment from AVL Tree
+
+FUNCTION delete(node, start)
+
+    IF node is NULL
+        RETURN NULL
+
+    IF start < node.appointment.start
+        node.left = delete(node.left, start)
+
+    ELSE IF start > node.appointment.start
+        node.right = delete(node.right, start)
+
+    ELSE
+
+        IF node has no children
+            RETURN NULL
+
+        IF node has only one child
+            RETURN the existing child
+
+        IF node has two children
+            Find the smallest node in right subtree
+            Copy its appointment into current node
+            Delete that smallest node from right subtree
+            Update the right child
+
+    RETURN balance(node)
+
+END FUNCTION
+
+11. Cancel Appointment
+
+Data Structures Used — AVL Tree, Priority Queue and Queue
+
+FUNCTION cancel(docId, time)
+
+    Check whether doctor and time are valid
+
+    Get doctor's details from HashMap
+
+    Convert time into minutes
+
+    Search for appointment using find()
+
+    IF appointment does not exist
+        Display "Appointment not found"
+        RETURN
+
+    freedGap = appointment.end - appointment.start
+
+    Delete appointment from AVL tree
+
+    Display "Appointment cancelled"
+
+    Set selectedPatient = NULL
+
+    IF urgent priority queue is not empty
+       AND first urgent patient's duration <= freedGap
+
+        Remove and select first urgent patient
+
+    ELSE IF normal queue is not empty
+       AND first normal patient's duration <= freedGap
+
+        Remove and select first normal patient
+
+    IF a patient is selected
+
+        Create appointment at cancelled starting time
+        Insert appointment into AVL tree
+        Display "Slot assigned to waiting patient"
+
+    ELSE
+
+        Leave the slot available
+
+END FUNCTION
+
+12. Reschedule Appointment
+
+DSA Concept Used — AVL Tree and Interval Processing
+
+FUNCTION reschedule(docId, oldTime, newTime)
+
+    Check whether doctor and both times are valid
+
+    Get doctor's details from HashMap
+
+    Convert oldTime and newTime into minutes
+
+    Find the original appointment
+
+    IF appointment does not exist
+        Display "Appointment not found"
+        RETURN
+
+    duration = oldEnd - oldStart
+
+    newEnd = newStart + duration
+
+    IF new appointment is outside working hours
+        Display "Invalid appointment time"
+        RETURN
+
+    Temporarily delete the original appointment
+
+    IF hasOverlap(root, newStart, newEnd) is FALSE
+
+        Create appointment with new starting time
+        Insert new appointment into AVL tree
+        Display "Appointment rescheduled"
+
+    ELSE
+
+        Insert original appointment back into AVL tree
+        Display "Slot busy, original appointment restored"
+
+END FUNCTION
+
+13. Inorder Traversal
+
+Purpose — Get appointments in chronological order
+
+FUNCTION inOrder(node, list)
+
+    IF node is NULL
+        RETURN
+
+    Call inOrder(node.left, list)
+
+    Add current appointment to list
+
+    Call inOrder(node.right, list)
+
+END FUNCTION
+
+14. Find Earliest Free Slot for One Doctor
+
+DSA Concept Used — Inorder Traversal and Interval Processing
+
+FUNCTION earliestFreeSlot(duration)
+
+    Create an empty list
+
+    Perform inorder traversal of doctor's AVL tree
+    Store sorted appointments in the list
+
+    currentTime = workStart
+
+    FOR each appointment in list
+
+        gap = appointment.start - currentTime
+
+        IF gap >= duration
+            RETURN currentTime
+
+        currentTime = maximum(currentTime, appointment.end)
+
+    IF workEnd - currentTime >= duration
+        RETURN currentTime
+
+    RETURN -1
+
+END FUNCTION
+
+15. Find Next Available Doctor
+
+Data Structure Used — Min Heap
+
+FUNCTION findNextAvailable(duration)
+
+    IF duration <= 0
+        Display "Invalid duration"
+        RETURN
+
+    IF no doctors are registered
+        Display "No doctors available"
+        RETURN
+
+    Create an empty Min Heap ordered by starting time
+
+    FOR each doctor in HashMap
+
+        slot = doctor.earliestFreeSlot(duration)
+
+        IF slot is not -1
+
+            Add doctor details and slot to Min Heap
+
+    IF Min Heap is empty
+
+        Display "No available slots"
+
+    ELSE
+
+        Get the minimum element using peek()
+
+        Display doctor name and available time
+
+END FUNCTION
+
+16. Display Doctor Schedule
+
+FUNCTION printSchedule(docId)
+
+    IF doctor does not exist
+        Display "Doctor not found"
+        RETURN
+
+    Create an empty list
+
+    Perform inorder traversal of AVL tree
+    Store appointments in sorted order
+
+    Display doctor details
+
+    FOR each appointment in list
+
+        Display patient name, time, duration and priority
+
+    currentTime = workStart
+
+    FOR each appointment in list
+
+        IF appointment.start > currentTime
+
+            Display free slot from currentTime
+            to appointment.start
+
+        currentTime = maximum(currentTime, appointment.end)
+
+    IF currentTime < workEnd
+
+        Display free slot from currentTime to workEnd
+
+END FUNCTION
+
+17. Display Waiting List
+
+FUNCTION displayWaitingList(docId)
+
+    IF doctor does not exist
+        Display "Doctor not found"
+        RETURN
+
+    Display "Emergency and Urgent Patients"
+
+    Create a copy of urgent priority queue
+
+    Sort the copy by priority and then arrival order
+
+    FOR each patient in sorted list
+
+        Display patient name, duration and priority
+
+    Display "Normal Patients"
+
+    FOR each patient in normal queue
+
+        Display patient name and duration
+
+    Display "Empty" for any empty waiting list
+
+END FUNCTION
